@@ -30,10 +30,6 @@ export default function AdminEditPost() {
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState("");
   const [newImageFile, setNewImageFile] = useState(null);
-  /**
-   * Evita reinyectar el contenido en cada render
-   */
-  const [contentLoaded, setContentLoaded] = useState(false);
 
   /**
    * ============================================================
@@ -56,18 +52,6 @@ export default function AdminEditPost() {
       setPost({ ...post, content: editor.getHTML() });
     },
   });
-
-  /**
-   * ============================================================
-   *  Inyectar contenido SOLO una vez cuando se carga el post
-   * ============================================================
-   */
-  useEffect(() => {
-    if (editor && post?.content && !contentLoaded) {
-      editor.commands.setContent(post.content);
-      setContentLoaded(true);
-    }
-  }, [editor, post, contentLoaded]);
 
   /**
    * ============================================================
@@ -97,7 +81,7 @@ export default function AdminEditPost() {
     }
 
     loadPost();
-  }, [id]);
+  }, [id, editor]);
 
   /**
    * ============================================================

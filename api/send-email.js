@@ -1,81 +1,100 @@
-// /api/send-email.js
-// =============================================================
-// FUNCIÓN SERVERLESS PARA ENVIAR DOS EMAILS:
-// 1) CORREO A LA PSICÓLOGA (MAIL_TO)
-// 2) CORREO AUTOMÁTICO DE RESPUESTA AL USUARIO (AUTO-REPLY)
-// =============================================================
-
 import nodemailer from "nodemailer";
+import { createHash } from "node:crypto";
+import process from "node:process";
 
-export default async function handler(req, res) {
-  if (req.method !== "POST") {
-    return res.status(405).json({ message: "Método no permitido" });
-  }
+const clean = (value) => typeof value === "string" ? value.trim() : "";
+const escapeHtml = (value) => value.replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
 
-  const { name, email, phone, message, honeypot } = req.body;
-
-  // Honeypot anti-bots
-  if (honeypot) {
-    return res.status(200).json({ message: "OK (honeypot capturado)" });
-  }
-
-  // Configuración Nodemailer
-  const transporter = nodemailer.createTransport({
-    host: process.env.MAIL_HOST,
-    port: Number(process.env.MAIL_PORT),
-    secure: process.env.MAIL_SECURE === "true",
-    auth: {
-      user: process.env.MAIL_USER,
-      pass: process.env.MAIL_PASS,
-    },
-  });
-
-  // ================================================
-  // CORREO A LA PSICÓLOGA
-  // ================================================
-  const mailToPsychologist = {
-    from: `Formulario Web <${process.env.MAIL_USER}>`,
-    to: process.env.MAIL_TO,
-    subject: `Nuevo mensaje de contacto de ${name}`,
-    html: `
-      <h2>Nuevo mensaje desde la web</h2>
-      <p><strong>Nombre:</strong> ${name}</p>
-      <p><strong>Email:</strong> ${email}</p>
-      ${phone ? `<p><strong>Teléfono:</strong> ${phone}</p>` : ""}
-      <p><strong>Mensaje:</strong></p>
-      <p>${message}</p>
-    `,
-  };
-
-  // ================================================
-  // AUTO-REPLY AL USUARIO
-  // ================================================
-  const autoReply = {
-    from: `Caridad Fresneda · Psicóloga Sanitaria <${process.env.MAIL_USER}>`,
-    to: email,
-    subject: "Gracias por tu mensaje ✨",
-    html: `
-      <h2>Gracias por contactar conmigo, <span style="white-space:pre-line;">${name}</span>.</h2>
-
-      <p>He recibido tu mensaje correctamente y te responderé lo antes posible.</p>
-      <p style="margin-top:10px">💬 <strong>Tu mensaje:</strong></p>
-      <blockquote style="background:#f7f0ea;padding:10px;border-left:4px solid #c49aa8;">
-        ${message}
-      </blockquote>
-      <p style="margin-top:20px;">Un saludo,<br><strong>Caridad Fresneda</strong><br>Psicóloga Colegiada</p>
-    `,
-  };
-
-  try {
-    // 1) Enviar correo a la psicóloga
-    await transporter.sendMail(mailToPsychologist);
-
-    // 2) Enviar auto-reply al usuario
-    await transporter.sendMail(autoReply);
-
-    return res.status(200).json({ message: "Correo enviado correctamente" });
-  } catch (error) {
-    console.error("Error enviando correo:", error);
-    return res.status(500).json({ message: "Error enviando correo" });
-  }
+export function validateContact(body) {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return null;
+  const name = clean(body.name);
+  const email = clean(body.email).toLowerCase();
+  const phone = clean(body.phone);
+  const message = clean(body.message);
+  if (name.length < 2 || name.length > 100 || /[\r\n<>]/.test(name)) return null;
+  if (email.length > 254 || !/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(email)) return null;
+  if (phone.length > 30 || (phone && !/^[+\d\s().-]+$/.test(phone))) return null;
+  if (message.length < 10 || message.length > 3000) return null;
+  return { name, email, phone, message };
 }
+
+async function checkRateLimit(req, env) {
+  if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) throw new Error("Rate limit configuration missing");
+  // Vercel overwrites this header with the client IP. Store only a keyed hash.
+  const ip = clean(req.headers["x-vercel-forwarded-for"] || req.headers["x-forwarded-for"]).split(",")[0].trim();
+  if (!ip) throw new Error("Client IP missing");
+  const key = createHash("sha256").update(env.SUPABASE_SERVICE_ROLE_KEY + ":" + ip).digest("hex");
+  const response = await fetch(env.SUPABASE_URL + "/rest/v1/rpc/check_contact_rate_limit", {
+    method: "POST",
+    headers: {
+      apikey: env.SUPABASE_SERVICE_ROLE_KEY,
+      authorization: "Bearer " + env.SUPABASE_SERVICE_ROLE_KEY,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({ p_client_key: key }),
+    signal: AbortSignal.timeout(5000),
+  });
+  if (!response.ok) throw new Error("Rate limit unavailable (" + response.status + ")");
+  return await response.json() === true;
+}
+
+async function verifyTurnstile(token, ip, env) {
+  if (!env.TURNSTILE_SECRET_KEY) return true;
+  if (typeof token !== "string" || token.length < 1 || token.length > 2048) return false;
+  const response = await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify", {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ secret: env.TURNSTILE_SECRET_KEY, response: token, remoteip: ip }),
+    signal: AbortSignal.timeout(5000),
+  });
+  if (!response.ok) throw new Error("Turnstile unavailable (" + response.status + ")");
+  return (await response.json()).success === true;
+}
+
+export function createHandler({ env = process.env, rateLimit = checkRateLimit, turnstile = verifyTurnstile, mailer = nodemailer.createTransport } = {}) {
+  return async function handler(req, res) {
+    if (req.method !== "POST") return res.status(405).json({ message: "Método no permitido" });
+    const body = req.body;
+    if (Number(req.headers["content-length"] || 0) > 12000 || JSON.stringify(body ?? "").length > 12000) {
+      return res.status(413).json({ message: "Mensaje demasiado largo" });
+    }
+    // Give automated submissions no signal that the trap was triggered.
+    if (body && typeof body.honeypot === "string" && body.honeypot.trim()) return res.status(200).json({ message: "Mensaje recibido" });
+    const contact = validateContact(body);
+    if (!contact) return res.status(400).json({ message: "Revisa los datos del formulario" });
+    const ip = clean(req.headers["x-vercel-forwarded-for"] || req.headers["x-forwarded-for"]).split(",")[0].trim();
+    try {
+      if (!(await turnstile(body.turnstileToken, ip, env))) return res.status(403).json({ message: "Verificación de seguridad fallida" });
+      if (!(await rateLimit(req, env))) return res.status(429).json({ message: "Demasiados intentos. Prueba más tarde." });
+    } catch (error) {
+      console.error("Protección del formulario no disponible:", error.message);
+      return res.status(503).json({ message: "Formulario temporalmente no disponible" });
+    }
+    if (!env.MAIL_HOST || !env.MAIL_USER || !env.MAIL_PASS || !env.MAIL_TO) {
+      console.error("Configuración SMTP incompleta");
+      return res.status(503).json({ message: "Formulario temporalmente no disponible" });
+    }
+    const transporter = mailer({
+      host: env.MAIL_HOST,
+      port: Number(env.MAIL_PORT),
+      secure: env.MAIL_SECURE === "true",
+      auth: { user: env.MAIL_USER, pass: env.MAIL_PASS },
+    });
+    try {
+      await transporter.sendMail({
+        from: "Formulario Web <" + env.MAIL_USER + ">",
+        to: env.MAIL_TO,
+        replyTo: contact.email,
+        subject: "Nuevo mensaje desde el formulario web",
+        html: `<h2>Nuevo mensaje desde la web</h2><p><strong>Nombre:</strong> ${escapeHtml(contact.name)}</p><p><strong>Email:</strong> ${escapeHtml(contact.email)}</p>${contact.phone ? `<p><strong>Teléfono:</strong> ${escapeHtml(contact.phone)}</p>` : ""}<p><strong>Mensaje:</strong></p><p style="white-space:pre-wrap">${escapeHtml(contact.message)}</p>`,
+      });
+      // Do not email attacker supplied addresses.
+      return res.status(200).json({ message: "Mensaje recibido" });
+    } catch (error) {
+      console.error("Error de envío SMTP:", error.message);
+      return res.status(500).json({ message: "Error enviando correo" });
+    }
+  };
+}
+
+export default createHandler();

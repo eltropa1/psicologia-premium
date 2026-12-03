@@ -6,21 +6,11 @@
 // =====================================================================
 
 import "./Header.css";
-import { Link, useLocation } from "react-router-dom";
-import { scrollToSection } from "../../helpers/scrollToSection";
+import { Link } from "react-router-dom";
 import { useState } from "react";
 
 export default function Header() {
-  const location = useLocation();
-  const isHome = location.pathname === "/";
-
   const [mobileMenu, setMobileMenu] = useState(false);
-
-  const handleNav = (id) => {
-    if (isHome) {
-      scrollToSection(id);
-    }
-  };
 
   return (
     <header className="header">

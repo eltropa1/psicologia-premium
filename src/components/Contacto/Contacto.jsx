@@ -4,10 +4,14 @@
 // - Solo ajustamos el texto para mayor coherencia profesional
 // =============================================================================
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import "./Contacto.css";
 
 export default function Contacto() {
+  const turnstileSiteKey = import.meta.env.VITE_TURNSTILE_SITE_KEY;
+  const turnstileContainer = useRef(null);
+  const turnstileWidget = useRef(null);
+  const [turnstileToken, setTurnstileToken] = useState("");
   const [form, setForm] = useState({
     name: "",
     email: "",
@@ -17,6 +21,29 @@ export default function Contacto() {
   });
 
   const [status, setStatus] = useState(null);
+
+  useEffect(() => {
+    if (!turnstileSiteKey) return;
+    const renderWidget = () => {
+      if (!turnstileContainer.current || turnstileWidget.current !== null || !window.turnstile) return;
+      turnstileWidget.current = window.turnstile.render(turnstileContainer.current, {
+        sitekey: turnstileSiteKey,
+        callback: setTurnstileToken,
+        "expired-callback": () => setTurnstileToken(""),
+        "error-callback": () => setTurnstileToken(""),
+      });
+    };
+    const script = document.createElement("script");
+    script.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
+    script.async = true;
+    script.onload = renderWidget;
+    document.head.appendChild(script);
+    return () => {
+      if (turnstileWidget.current !== null && window.turnstile) window.turnstile.remove(turnstileWidget.current);
+      turnstileWidget.current = null;
+      script.remove();
+    };
+  }, [turnstileSiteKey]);
 
   const handleChange = (e) => {
     setForm({ ...form, [e.target.name]: e.target.value });
@@ -30,12 +57,16 @@ export default function Contacto() {
       const res = await fetch("/api/send-email", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(form),
+        body: JSON.stringify({ ...form, turnstileToken }),
       });
 
       if (res.ok) {
         setStatus("ok");
         setForm({ name: "", email: "", phone: "", message: "", honeypot: "" });
+        setTurnstileToken("");
+        if (turnstileWidget.current !== null && window.turnstile) window.turnstile.reset(turnstileWidget.current);
+      } else if (res.status === 429) {
+        setStatus("limitado");
       } else {
         setStatus("error");
       }
@@ -107,7 +138,8 @@ export default function Contacto() {
           style={{ display: "none" }}
         />
 
-        <button type="submit">Enviar</button>
+        {turnstileSiteKey && <div ref={turnstileContainer} />}
+        <button type="submit" disabled={status === "enviando" || (turnstileSiteKey && !turnstileToken)}>Enviar</button>
 
         {/* MENSAJES DE ESTADO */}
         {status === "ok" && (
@@ -122,6 +154,16 @@ export default function Contacto() {
             <span className="icon">✖</span>
             <p>Hubo un error al enviar el mensaje. Inténtalo más tarde.</p>
           </div>
+        )}
+
+        {status === "limitado" && (
+          <div className="contacto-alert contacto-alert-error">
+            <p>Has enviado varios mensajes. Prueba de nuevo más tarde.</p>
+          </div>
+        )}
+
+        {(status === "error" || status === "limitado") && (
+          <p>También puedes escribir a <a href="mailto:caridadfresneda@cop.es">caridadfresneda@cop.es</a>.</p>
         )}
 
         {status === "enviando" && (

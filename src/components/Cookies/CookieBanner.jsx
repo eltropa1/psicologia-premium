@@ -1,13 +1,8 @@
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import "./CookieBanner.css";
 
 export default function CookieBanner() {
-  const [visible, setVisible] = useState(false);
-
-  useEffect(() => {
-    const accepted = localStorage.getItem("cookies-accepted");
-    if (!accepted) setVisible(true);
-  }, []);
+  const [visible, setVisible] = useState(() => !localStorage.getItem("cookies-accepted"));
 
   const acceptCookies = () => {
     localStorage.setItem("cookies-accepted", "yes");
@@ -24,7 +19,7 @@ export default function CookieBanner() {
     document.head.appendChild(script);
 
     window.dataLayer = window.dataLayer || [];
-    function gtag(){ dataLayer.push(arguments); }
+    function gtag(){ window.dataLayer.push(arguments); }
     window.gtag = gtag;
 
     gtag("js", new Date());

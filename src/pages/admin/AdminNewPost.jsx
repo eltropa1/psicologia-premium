@@ -90,7 +90,7 @@ const editor = useEditor({
     // Crear nombre único
     const fileName = `post-${Date.now()}-${imageFile.name}`;
 
-    const { data, error } = await supabase.storage
+    const { error } = await supabase.storage
       .from("blog-images") // Asegúrate de tener creado este bucket
       .upload(fileName, imageFile);
 

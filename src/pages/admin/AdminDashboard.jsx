@@ -52,7 +52,13 @@ export default function AdminDashboard() {
   };
 
   useEffect(() => {
-    loadArticles();
+    let active = true;
+    supabase.from("articles").select("*").order("created_at", { ascending: false })
+      .then(({ data, error }) => {
+        if (error) console.error("Error al cargar artículos:", error);
+        else if (active) setArticles(data);
+      });
+    return () => { active = false; };
   }, []);
 
   /**
