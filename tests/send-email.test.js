@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createHandler, validateContact } from "./send-email.js";
+import { createHandler, validateContact } from "../api/send-email.js";
 
 const contact = {
   name: "Ana García",
