@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createHandler, validateContact } from "../api/send-email.js";
+import { createHandler, spamReason, validateContact } from "../api/send-email.js";
 
 const contact = {
   name: "Ana García",
@@ -8,6 +8,7 @@ const contact = {
   phone: "+34 600 000 000",
   message: "Quisiera solicitar una primera cita.",
   honeypot: "",
+  elapsedMs: 15000,
 };
 const env = { MAIL_HOST: "smtp.example.com", MAIL_PORT: "465", MAIL_SECURE: "true", MAIL_USER: "web@example.com", MAIL_PASS: "test", MAIL_TO: "clinic@example.com" };
 const response = () => ({
@@ -54,7 +55,41 @@ test("HTML is escaped and malformed names are rejected", async () => {
     env, rateLimit: async () => true, turnstile: async () => true,
     mailer: () => ({ sendMail: async (mail) => { message = mail; } }),
   });
-  await handler(request({ ...contact, message: "<script>alert(1)</script>" }), response());
+  await handler(request({ ...contact, message: "Hola <script>alert(1)</script> gracias" }), response());
   assert.ok(message.html.includes("&lt;script&gt;"));
   assert.ok(!message.html.includes("<script>"));
+});
+
+
+test("random bot submissions are rejected without sending mail", async () => {
+  const bots = [
+    { ...contact, name: "bgYRcry49C", email: "npdaw@verizon.net", phone: "+13127066516", message: "2myJ05mMbz3o6iYfyluhhUL034h8LKwp6rpcsPkAlqZyQqelGhQyVlU" },
+    { ...contact, name: "VvdtOtauRX" },
+    { ...contact, name: "PnQDmZJWEk" },
+    { ...contact, message: "2myJ05mMbz3o6iYfyluhhUL034h8LKwp6rpcsPkAlqZyQqelGhQyVlU" },
+    { ...contact, elapsedMs: 500 },
+    { ...contact, elapsedMs: undefined },
+  ];
+  let sends = 0;
+  const handler = createHandler({
+    env, rateLimit: async () => true, turnstile: async () => true,
+    mailer: () => ({ sendMail: async () => { sends++; } }),
+  });
+  for (const body of bots) {
+    const res = response();
+    await handler(request(body), res);
+    assert.equal(res.statusCode, 400);
+  }
+  assert.equal(sends, 0);
+});
+
+test("real names and messages pass the spam filter", () => {
+  for (const [name, message] of [
+    ["Ana García", "Quisiera solicitar una primera cita."],
+    ["María José", "Hola, ¿tenéis consulta online? Mirad https://example.com/una-ruta-muy-larga-que-no-es-spam-de-verdad"],
+    ["McDonald", "Buenas tardes, me gustaría información sobre terapia de pareja."],
+    ["JOSE LUIS", "Necesito cita para mi hijo."],
+  ]) {
+    assert.equal(spamReason({ name, message }, 8000), null, name);
+  }
 });

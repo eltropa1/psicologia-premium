@@ -18,6 +18,19 @@ export function validateContact(body) {
   return { name, email, phone, message };
 }
 
+// Bots send random strings such as name "bgYRcry49C" and a message with no spaces.
+export function spamReason(contact, elapsedMs) {
+  const name = contact.name;
+  if (/\d/.test(name)) return "name-digits";
+  if (!/\s/.test(name) && name.length >= 6 && (name.slice(1).match(/[A-Z]/g) || []).length >= 2) return "name-random";
+  const words = contact.message.split(/\s+/).filter((word) => !/^https?:\/\//i.test(word));
+  if (words.length < 2) return "message-one-word";
+  if (words.some((word) => word.length > 40)) return "message-random";
+  // A person needs a few seconds to fill the form; scripts posting directly send no time at all.
+  if (typeof elapsedMs !== "number" || !Number.isFinite(elapsedMs) || elapsedMs < 3000) return "too-fast";
+  return null;
+}
+
 async function checkRateLimit(req, env) {
   if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) throw new Error("Rate limit configuration missing");
   // Vercel overwrites this header with the client IP. Store only a keyed hash.
@@ -62,6 +75,11 @@ export function createHandler({ env = process.env, rateLimit = checkRateLimit, t
     if (body && typeof body.honeypot === "string" && body.honeypot.trim()) return res.status(200).json({ message: "Mensaje recibido" });
     const contact = validateContact(body);
     if (!contact) return res.status(400).json({ message: "Revisa los datos del formulario" });
+    const spam = spamReason(contact, body.elapsedMs);
+    if (spam) {
+      console.log("Formulario descartado por filtro antispam:", spam);
+      return res.status(400).json({ message: "Revisa los datos del formulario" });
+    }
     const ip = clean(req.headers["x-vercel-forwarded-for"] || req.headers["x-forwarded-for"]).split(",")[0].trim();
     try {
       if (!(await turnstile(body.turnstileToken, ip, env))) return res.status(403).json({ message: "Verificación de seguridad fallida" });

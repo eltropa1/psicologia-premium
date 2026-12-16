@@ -11,6 +11,8 @@ export default function Contacto() {
   const turnstileSiteKey = import.meta.env.VITE_TURNSTILE_SITE_KEY;
   const turnstileContainer = useRef(null);
   const turnstileWidget = useRef(null);
+  // Momento en que la persona empieza a escribir: el servidor descarta envíos instantáneos.
+  const startedAt = useRef(null);
   const [turnstileToken, setTurnstileToken] = useState("");
   const [form, setForm] = useState({
     name: "",
@@ -46,6 +48,7 @@ export default function Contacto() {
   }, [turnstileSiteKey]);
 
   const handleChange = (e) => {
+    if (startedAt.current === null) startedAt.current = Date.now();
     setForm({ ...form, [e.target.name]: e.target.value });
   };
 
@@ -57,13 +60,18 @@ export default function Contacto() {
       const res = await fetch("/api/send-email", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...form, turnstileToken }),
+        body: JSON.stringify({
+          ...form,
+          turnstileToken,
+          elapsedMs: startedAt.current === null ? 0 : Date.now() - startedAt.current,
+        }),
       });
 
       if (res.ok) {
         setStatus("ok");
         setForm({ name: "", email: "", phone: "", message: "", honeypot: "" });
         setTurnstileToken("");
+        startedAt.current = null;
         if (turnstileWidget.current !== null && window.turnstile) window.turnstile.reset(turnstileWidget.current);
       } else if (res.status === 429) {
         setStatus("limitado");
