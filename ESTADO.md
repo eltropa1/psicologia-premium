@@ -10,6 +10,7 @@ Web de la psicóloga (React + Vite en Vercel, dominio www.caridadfresnedapsicolo
 - Diagnóstico: la protección del 2026-12-03 estaba publicada, pero **Cloudflare Turnstile nunca se activó** (faltan sus claves en Vercel) y el límite por IP no frena a bots que cambian de IP.
 - Arreglo: filtro en el servidor que descarta nombres con cifras o mayúsculas al azar, mensajes sin palabras reales y envíos hechos en menos de 3 segundos. Cada descarte queda en los registros de Vercel como «Formulario descartado por filtro antispam: <motivo>».
 
+- **Cloudflare Turnstile activado (2026-12-16)**: widget creado en la cuenta de Cloudflare de Geo, claves en Vercel (Production) y web vuelta a publicar. El formulario muestra la verificación y el servidor rechaza envíos sin ella.
+
 ## Siguiente paso
-- Confirmar con la cliente en unos días que han parado los correos.
-- Si aún pasan: activar Turnstile (cuenta gratuita de Cloudflare → añadir `TURNSTILE_SECRET_KEY` y `VITE_TURNSTILE_SITE_KEY` en Vercel y volver a desplegar). El código ya lo soporta.
+- Confirmar con la cliente en unos días que han parado los correos y que le siguen llegando los mensajes reales.
